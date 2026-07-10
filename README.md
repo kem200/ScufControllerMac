@@ -11,6 +11,8 @@ gamepad bridge with configurable deadzones and Y-axis inversion.
 - Detects the wired controller (`VID 2E95`, `PID 434D`).
 - Decodes both sticks, both analog triggers, D-pad, and 19 buttons from report 6.
 - Supplies an SDL2 controller mapping for SDL-based games.
+- Includes an interactive calibration wizard to generate the exact button mapping.
+- Can map controller buttons to keyboard keys using ordinary Accessibility permission.
 - Creates a normalized virtual HID gamepad when the executable is signed with
   Apple's restricted virtual-HID entitlement.
 - Reads candidate feature reports without writing undocumented commands.
@@ -27,6 +29,8 @@ swift build
 swift test
 .build/debug/scufctl doctor
 .build/debug/scufctl monitor 10 --raw
+.build/debug/scufctl buttons 30
+.build/debug/scufctl calibrate
 .build/debug/scufctl dump-features
 ```
 
@@ -43,6 +47,35 @@ scripts/run-with-scuf.sh /path/to/an/SDL-game
 Or copy the value printed by `scufctl sdl-mapping` into
 `SDL_GAMECONTROLLERCONFIG`. Games using Apple's GameController framework rather
 than SDL need the virtual bridge below.
+
+The bundled mapping is provisional. Generate a controller-specific mapping by
+following the prompts from:
+
+```sh
+.build/debug/scufctl calibrate
+```
+
+This saves `Config/sdl-calibration.json` and prints the completed SDL mapping.
+`scripts/run-with-scuf.sh` automatically uses that file on subsequent launches.
+
+## Map extra buttons to keyboard keys
+
+This path does not require the Virtual HID entitlement. First use
+`scufctl buttons 30` to learn which HID button number each paddle or SAX button
+produces. Copy `Config/example-keyboard-profile.json`, edit the button numbers
+and key names, then run:
+
+```sh
+.build/debug/scufctl keyboard Config/example-keyboard-profile.json
+```
+
+On first run, macOS asks you to allow the executable under System Settings →
+Privacy & Security → Accessibility. The mapping remains active only while the
+command is running. Run `scufctl keyboard-keys` to list accepted key names.
+
+To look for a connected wireless receiver or a future hardware revision, use
+`scufctl discover`; it lists every HID interface using SCUF vendor ID `0x2E95`
+without assuming the wired product ID.
 
 ## Virtual gamepad bridge
 

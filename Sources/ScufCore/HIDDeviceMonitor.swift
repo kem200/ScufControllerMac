@@ -28,13 +28,18 @@ public final class HIDDeviceMonitor: @unchecked Sendable {
   private var inputBuffers: [IOHIDDevice: UnsafeMutablePointer<UInt8>] = [:]
   private let reportHandler: ReportHandler?
 
-  public init(reportHandler: ReportHandler? = nil) {
+  public init(
+    productID: Int? = EnvisionConstants.wiredProductID,
+    reportHandler: ReportHandler? = nil
+  ) {
     self.reportHandler = reportHandler
     manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-    let matching: [String: Any] = [
-      kIOHIDVendorIDKey as String: EnvisionConstants.vendorID,
-      kIOHIDProductIDKey as String: EnvisionConstants.wiredProductID,
+    var matching: [String: Any] = [
+      kIOHIDVendorIDKey as String: EnvisionConstants.vendorID
     ]
+    if let productID {
+      matching[kIOHIDProductIDKey as String] = productID
+    }
     IOHIDManagerSetDeviceMatching(manager, matching as CFDictionary)
   }
 

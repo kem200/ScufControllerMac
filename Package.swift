@@ -11,12 +11,18 @@ let package = Package(
   targets: [
     .target(
       name: "ScufCore",
-      linkerSettings: [.linkedFramework("IOKit")]
+      linkerSettings: [
+        .linkedFramework("IOKit"),
+        .linkedFramework("ApplicationServices"),
+      ]
     ),
     .executableTarget(
       name: "scufctl",
       dependencies: ["ScufCore"],
-      linkerSettings: [.linkedFramework("IOKit")]
+      linkerSettings: [
+        .linkedFramework("IOKit"),
+        .linkedFramework("ApplicationServices"),
+      ]
     ),
     .testTarget(name: "ScufCoreTests", dependencies: ["ScufCore"]),
   ]

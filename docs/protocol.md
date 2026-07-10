@@ -57,3 +57,11 @@ profiles, and device configuration, but their command format is not public.
 
 Firmware-update traffic is explicitly out of scope until the ordinary command
 protocol and recovery procedure are understood.
+
+## Entitlement-free compatibility
+
+The physical input path does not require DriverKit or Virtual HID privileges.
+`scufctl calibrate` identifies the HID usage number for each standard button and
+generates an SDL mapping. `scufctl keyboard` can translate selected button edges
+into ordinary keyboard events after the user grants Accessibility permission.
+Neither path writes to the controller.

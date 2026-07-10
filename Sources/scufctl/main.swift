@@ -10,9 +10,14 @@ private func usage() {
     Usage:
       scufctl doctor
       scufctl list
+      scufctl discover
       scufctl monitor [seconds] [--raw]
+      scufctl buttons [seconds]
+      scufctl calibrate [output.json]
+      scufctl keyboard <profile.json> [seconds]
       scufctl dump-features
-      scufctl sdl-mapping
+      scufctl sdl-mapping [calibration.json]
+      scufctl keyboard-keys
       scufctl bridge [seconds] [--profile path/to/profile.json]
 
     No command writes vendor configuration or firmware reports.
@@ -65,6 +70,23 @@ case "doctor", "list":
     exit(1)
   }
 
+case "discover":
+  let monitor = HIDDeviceMonitor(productID: nil)
+  do {
+    try monitor.start()
+    RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.2))
+    let devices = monitor.currentlyMatchedDevices()
+    if devices.isEmpty {
+      print("No HID devices from SCUF vendor 0x2E95 are connected.")
+      exit(2)
+    }
+    print("SCUF HID interfaces:")
+    for device in devices { print("  \(device)") }
+  } catch {
+    fputs("error: \(error)\n", stderr)
+    exit(1)
+  }
+
 case "monitor":
   let raw = arguments.contains("--raw")
   let seconds =
@@ -92,6 +114,113 @@ case "monitor":
     exit(1)
   }
 
+case "buttons":
+  let seconds = arguments.dropFirst().first.flatMap(Double.init) ?? 30
+  var previousButtons: UInt32 = 0
+  var previousHat: UInt8 = 8
+  let monitor = HIDDeviceMonitor { reportID, bytes, _ in
+    guard let report = EnvisionReport(bytes: bytes, reportID: reportID) else { return }
+    guard report.buttons != previousButtons || report.hat != previousHat else { return }
+    let pressed = report.buttons & ~previousButtons
+    let released = previousButtons & ~report.buttons
+    if pressed != 0 {
+      let numbers = (0..<19).filter { pressed & (1 << $0) != 0 }.map { String($0 + 1) }
+      print("pressed button \(numbers.joined(separator: ", "))")
+    }
+    if released != 0 {
+      let numbers = (0..<19).filter { released & (1 << $0) != 0 }.map { String($0 + 1) }
+      print("released button \(numbers.joined(separator: ", "))")
+    }
+    if report.hat != previousHat { print("hat \(report.hat)") }
+    previousButtons = report.buttons
+    previousHat = report.hat
+  }
+  do {
+    try monitor.start()
+    print("Reporting button and D-pad changes for \(seconds)s…")
+    runLoop(seconds: seconds)
+  } catch {
+    fputs("error: \(error)\n", stderr)
+    exit(1)
+  }
+
+case "calibrate":
+  let outputPath = arguments.dropFirst().first ?? "Config/sdl-calibration.json"
+  let session = ButtonCalibrationSession()
+  var completedCalibration: SDLCalibration?
+  let monitor = HIDDeviceMonitor { reportID, bytes, _ in
+    guard let report = EnvisionReport(bytes: bytes, reportID: reportID),
+      let event = session.process(report)
+    else { return }
+    switch event {
+    case .captured(let control, let buttonNumber):
+      print("  \(control.prompt) = HID button \(buttonNumber)")
+      if let next = session.currentControl { print("Press \(next.prompt), then release it…") }
+    case .duplicate(let control, let buttonNumber):
+      print(
+        "Button \(buttonNumber) was already used. Release everything and retry \(control.prompt).")
+    case .completed(let calibration):
+      completedCalibration = calibration
+    }
+  }
+  do {
+    try monitor.start()
+    print("Release all controls first.")
+    print("Press \(session.currentControl?.prompt ?? "the requested button"), then release it…")
+    let deadline = Date().addingTimeInterval(180)
+    while completedCalibration == nil, Date() < deadline {
+      RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+    }
+    guard let calibration = completedCalibration else {
+      fputs("error: calibration timed out\n", stderr)
+      exit(75)
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    let destination = URL(fileURLWithPath: outputPath)
+    try FileManager.default.createDirectory(
+      at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try encoder.encode(calibration).write(to: destination, options: .atomic)
+    print("Calibration saved to \(destination.path)")
+    print("SDL mapping:\n\(calibration.mappingString())")
+  } catch {
+    fputs("error: \(error)\n", stderr)
+    exit(1)
+  }
+
+case "keyboard":
+  guard arguments.count >= 2 else {
+    fputs("usage: scufctl keyboard <profile.json> [seconds]\n", stderr)
+    exit(64)
+  }
+  let profileURL = URL(fileURLWithPath: arguments[1])
+  let seconds = arguments.count >= 3 ? Double(arguments[2]) : nil
+  do {
+    let profile = try JSONDecoder().decode(
+      KeyboardProfile.self, from: Data(contentsOf: profileURL))
+    let mapper = try KeyboardMapper(profile: profile)
+    guard KeyboardMapper.isAccessibilityAuthorized else {
+      KeyboardMapper.requestAccessibilityAuthorization()
+      print(
+        "Allow scufctl in System Settings → Privacy & Security → Accessibility, then run this command again."
+      )
+      exit(77)
+    }
+    let monitor = HIDDeviceMonitor { reportID, bytes, _ in
+      guard let report = EnvisionReport(bytes: bytes, reportID: reportID) else { return }
+      do { try mapper.process(report) } catch { fputs("keyboard: \(error)\n", stderr) }
+    }
+    try monitor.start()
+    let assignments = profile.buttonKeys.sorted { $0.key < $1.key }
+      .map { "button \($0.key)→\($0.value)" }.joined(separator: ", ")
+    print("Keyboard mapping active: \(assignments)")
+    print("Press Control-C to stop.")
+    runLoop(seconds: seconds)
+    mapper.releaseAll()
+  } catch {
+    fputs("error: \(error)\n", stderr)
+    exit(1)
+  }
 case "dump-features":
   let monitor = HIDDeviceMonitor()
   do {
@@ -114,7 +243,22 @@ case "dump-features":
   }
 
 case "sdl-mapping":
-  print(EnvisionConstants.sdlMapping)
+  if arguments.count >= 2 {
+    do {
+      let calibration = try JSONDecoder().decode(
+        SDLCalibration.self,
+        from: Data(contentsOf: URL(fileURLWithPath: arguments[1])))
+      print(calibration.mappingString())
+    } catch {
+      fputs("error: unable to load calibration: \(error)\n", stderr)
+      exit(66)
+    }
+  } else {
+    print(EnvisionConstants.sdlMapping)
+  }
+
+case "keyboard-keys":
+  print(KeyboardMapper.supportedKeyNames.joined(separator: ", "))
 
 case "bridge":
   let seconds = arguments.dropFirst().first(where: { !$0.hasPrefix("--") }).flatMap(Double.init)
