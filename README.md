@@ -48,8 +48,9 @@ Or copy the value printed by `scufctl sdl-mapping` into
 `SDL_GAMECONTROLLERCONFIG`. Games using Apple's GameController framework rather
 than SDL need the virtual bridge below.
 
-The bundled mapping is provisional. Generate a controller-specific mapping by
-following the prompts from:
+The bundled wired mapping was verified against a physical Envision Pro. You can
+still generate a controller-specific mapping for another hardware or firmware
+revision by following the prompts from:
 
 ```sh
 .build/debug/scufctl calibrate
