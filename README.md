@@ -82,6 +82,21 @@ To look for a connected wireless receiver or a future hardware revision, use
 `scufctl discover`; it lists every HID interface using SCUF vendor ID `0x2E95`
 without assuming the wired product ID.
 
+## GeForce NOW status
+
+The native GeForce NOW app bundles SDL2, but its SDL runtime currently reports
+zero joysticks for the physical Envision Pro because the controller's top-level
+HID usage is vendor-defined. An SDL mapping can correct controls only after SDL
+discovers a joystick, so the entitlement-free mapping does not make GeForce NOW
+recognize this device as a gamepad. Recheck the installed app at any time with:
+
+```sh
+scripts/probe-geforce-now.sh
+```
+
+The Virtual HID bridge is expected to resolve this by publishing a normal
+Generic Desktop/Game Pad top-level device.
+
 ## Virtual gamepad bridge
 
 ```sh
