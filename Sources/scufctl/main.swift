@@ -35,6 +35,82 @@ private func runLoop(seconds: Double?) {
   } while until.map { Date() < $0 } ?? true
 }
 
+private final class CalibrationCoordinator: @unchecked Sendable {
+  let session = ButtonCalibrationSession()
+  private(set) var completedCalibration: SDLCalibration?
+  private(set) var shouldSave = false
+  private(set) var cancelled = false
+
+  func process(_ report: EnvisionReport) {
+    guard let event = session.process(report) else { return }
+    switch event {
+    case .captured:
+      render()
+    case .duplicate(let control, let buttonNumber):
+      print("\n⚠️  HID button \(buttonNumber) is already assigned. Retry \(control.prompt).")
+      render()
+    case .completed(let calibration):
+      completedCalibration = calibration
+      render()
+    }
+  }
+
+  func command(_ rawCommand: String) {
+    let command = rawCommand.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    switch command {
+    case "u", "undo":
+      if let removed = session.undoLast() {
+        completedCalibration = nil
+        shouldSave = false
+        print("\n↩︎ Removed \(removed.control.prompt) → HID button \(removed.buttonNumber).")
+      } else {
+        print("\nNothing to undo.")
+      }
+      render()
+    case "r", "restart":
+      session.reset()
+      completedCalibration = nil
+      shouldSave = false
+      print("\n↺ Calibration restarted.")
+      render()
+    case "s", "save":
+      guard completedCalibration != nil else {
+        print("\nFinish all requested controls before saving.")
+        return
+      }
+      shouldSave = true
+    case "q", "quit":
+      cancelled = true
+    case "":
+      break
+    default:
+      print("\nUnknown command. Use u, r, s, or q followed by Enter.")
+    }
+  }
+
+  func render() {
+    print("\n────────────────────────────────────────")
+    print("SCUF button calibration")
+    print("Progress: \(session.capturedButtonNumbers.count)/\(session.controls.count)")
+    for control in session.controls {
+      if let number = session.capturedButtonNumbers[control.mappingName] {
+        print("  ✓ \(control.prompt): HID button \(number)")
+      } else if control == session.currentControl {
+        print("  → PRESS NOW: \(control.prompt)")
+      } else {
+        print("  · \(control.prompt)")
+      }
+    }
+    if completedCalibration != nil {
+      print(
+        "\nReview the table. Type s + Enter to save, u + Enter to undo, or r + Enter to restart.")
+    } else {
+      print("\nPress and release the highlighted control.")
+      print("Type u + Enter to undo, r + Enter to restart, or q + Enter to quit.")
+    }
+  }
+}
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 let command = arguments.first ?? "doctor"
 
@@ -146,32 +222,32 @@ case "buttons":
 
 case "calibrate":
   let outputPath = arguments.dropFirst().first ?? "Config/sdl-calibration.json"
-  let session = ButtonCalibrationSession()
-  var completedCalibration: SDLCalibration?
+  let coordinator = CalibrationCoordinator()
   let monitor = HIDDeviceMonitor { reportID, bytes, _ in
-    guard let report = EnvisionReport(bytes: bytes, reportID: reportID),
-      let event = session.process(report)
-    else { return }
-    switch event {
-    case .captured(let control, let buttonNumber):
-      print("  \(control.prompt) = HID button \(buttonNumber)")
-      if let next = session.currentControl { print("Press \(next.prompt), then release it…") }
-    case .duplicate(let control, let buttonNumber):
-      print(
-        "Button \(buttonNumber) was already used. Release everything and retry \(control.prompt).")
-    case .completed(let calibration):
-      completedCalibration = calibration
-    }
+    guard let report = EnvisionReport(bytes: bytes, reportID: reportID) else { return }
+    coordinator.process(report)
   }
   do {
     try monitor.start()
-    print("Release all controls first.")
-    print("Press \(session.currentControl?.prompt ?? "the requested button"), then release it…")
-    let deadline = Date().addingTimeInterval(180)
-    while completedCalibration == nil, Date() < deadline {
+    FileHandle.standardInput.readabilityHandler = { handle in
+      let data = handle.availableData
+      guard !data.isEmpty, let input = String(data: data, encoding: .utf8) else { return }
+      for line in input.split(whereSeparator: \.isNewline) {
+        DispatchQueue.main.async { coordinator.command(String(line)) }
+      }
+    }
+    defer { FileHandle.standardInput.readabilityHandler = nil }
+    print("Release all controller inputs before starting.")
+    coordinator.render()
+    let deadline = Date().addingTimeInterval(300)
+    while !coordinator.shouldSave, !coordinator.cancelled, Date() < deadline {
       RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
     }
-    guard let calibration = completedCalibration else {
+    guard !coordinator.cancelled else {
+      print("Calibration cancelled; no file was changed.")
+      exit(0)
+    }
+    guard coordinator.shouldSave, let calibration = coordinator.completedCalibration else {
       fputs("error: calibration timed out\n", stderr)
       exit(75)
     }

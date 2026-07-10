@@ -71,6 +71,24 @@ public final class ButtonCalibrationSession: @unchecked Sendable {
 
   public var isComplete: Bool { index >= controls.count }
 
+  public var capturedButtonNumbers: [String: Int] { captured }
+
+  @discardableResult
+  public func undoLast() -> (control: SDLControl, buttonNumber: Int)? {
+    guard index > 0 else { return nil }
+    index -= 1
+    let control = controls[index]
+    guard let buttonNumber = captured.removeValue(forKey: control.mappingName) else { return nil }
+    waitingForRelease = true
+    return (control, buttonNumber)
+  }
+
+  public func reset() {
+    index = 0
+    captured.removeAll()
+    waitingForRelease = true
+  }
+
   public func process(_ report: EnvisionReport) -> CalibrationEvent? {
     guard let control = currentControl else { return nil }
     if report.buttons == 0 {

@@ -36,6 +36,29 @@ private func buttonReport(_ buttons: UInt32) -> EnvisionReport {
   #expect(session.process(buttonReport(1)) == .duplicate(control: controls[1], buttonNumber: 1))
 }
 
+@Test func calibrationUndoAndResetRecoverFromWrongInput() throws {
+  let controls = [
+    SDLControl(mappingName: "a", prompt: "A"),
+    SDLControl(mappingName: "b", prompt: "B"),
+  ]
+  let session = ButtonCalibrationSession(controls: controls)
+  _ = session.process(buttonReport(0))
+  _ = session.process(buttonReport(1 << 8))
+
+  let removed = try #require(session.undoLast())
+  #expect(removed.control == controls[0])
+  #expect(removed.buttonNumber == 9)
+  #expect(session.currentControl == controls[0])
+  #expect(session.capturedButtonNumbers.isEmpty)
+
+  _ = session.process(buttonReport(0))
+  _ = session.process(buttonReport(1 << 2))
+  session.reset()
+  #expect(session.currentControl == controls[0])
+  #expect(session.capturedButtonNumbers.isEmpty)
+  #expect(!session.isComplete)
+}
+
 @Test func calibrationProducesSDLMapping() throws {
   let calibration = SDLCalibration(buttonNumbers: ["a": 4, "b": 2])
   let mapping = calibration.mappingString(guid: "guid", name: "Controller")

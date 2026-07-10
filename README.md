@@ -57,6 +57,10 @@ following the prompts from:
 
 This saves `Config/sdl-calibration.json` and prints the completed SDL mapping.
 `scripts/run-with-scuf.sh` automatically uses that file on subsequent launches.
+The wizard shows every captured assignment as it progresses. Type `u` and Enter
+to undo the last capture, `r` and Enter to restart, or `q` and Enter to cancel
+without changing a file. Nothing is saved until you review the completed table
+and type `s` and Enter.
 
 ## Map extra buttons to keyboard keys
 
