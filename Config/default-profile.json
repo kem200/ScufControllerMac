@@ -1,0 +1,6 @@
+{
+  "stickDeadzone": 0.06,
+  "triggerDeadzone": 0.02,
+  "invertLeftY": false,
+  "invertRightY": false
+}
